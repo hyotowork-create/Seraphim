@@ -3,6 +3,7 @@ import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { authConfig } from "@/auth.config";
+import { normalizeEmail } from "@/lib/email";
 
 /**
  * 전체 NextAuth 설정 (Node 런타임 — route handler용).
@@ -18,7 +19,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         password: { label: "비밀번호", type: "password" },
       },
       async authorize(credentials) {
-        const email = typeof credentials?.email === "string" ? credentials.email : "";
+        const email = typeof credentials?.email === "string" ? normalizeEmail(credentials.email) : "";
         const password =
           typeof credentials?.password === "string" ? credentials.password : "";
         if (!email || !password) return null;

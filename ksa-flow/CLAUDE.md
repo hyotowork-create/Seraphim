@@ -16,9 +16,10 @@
 ```bash
 cd ksa-flow
 npm install
-cp .env.example .env        # AUTH_SECRET 등 확인
-npx prisma migrate dev      # 또는 npx prisma db push
+cp .env.example .env        # AUTH_SECRET, SEED_SYSADMIN_PASSWORD를 직접 채운다
+npx prisma db push
 npm run seed                # SYSADMIN 계정 시드
-npm run test                # M1 완료 기준 테스트
+npm test                    # 단위·서비스 테스트
+npm run test:e2e            # 빌드 후 실제 서버에 로그인해 HTTP로 검증
 npm run dev                 # http://localhost:3000
 ```

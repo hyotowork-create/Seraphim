@@ -30,7 +30,7 @@ export default async function SettingsPage() {
       <Nav actor={actor} name={me?.name ?? actor.id} />
       <main className="mx-auto max-w-5xl px-4 py-6">
         <h1 className="mb-4 text-xl font-bold">설정 · 사용자 관리</h1>
-        <UserManager initial={users} />
+        <UserManager initial={users} selfId={actor.id} />
       </main>
     </>
   );

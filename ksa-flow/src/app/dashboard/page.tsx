@@ -10,10 +10,14 @@ export default async function DashboardPage() {
   const actor = await getActor();
   if (!actor) redirect("/login?callbackUrl=/dashboard");
 
+  // SYSADMIN은 업무자료를 볼 수 없으므로 본인 화면으로 보낸다
+  if (!can(actor, "dashboard:view")) redirect("/settings");
+
   const me = await prisma.user.findUnique({ where: { id: actor.id } });
-  const budgets = can(actor, "dashboard:view")
-    ? await prisma.budgetCode.findMany({ where: { active: true }, orderBy: { code: "asc" } })
-    : [];
+  const budgets = await prisma.budgetCode.findMany({
+    where: { active: true },
+    orderBy: { code: "asc" },
+  });
 
   return (
     <>

@@ -3,8 +3,9 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { roleSchema } from "../enums";
 import { assertCan, type Actor } from "../roles";
-import { withAudit } from "../audit";
-import { ConflictError, NotFoundError, ValidationError } from "../errors";
+import { updateAction, withAudit } from "../audit";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors";
+import { normalizeEmail } from "../email";
 
 /** 감사로그·응답에서 passwordHash를 절대 노출하지 않는다. */
 export type SafeUser = Omit<User, "passwordHash">;
@@ -16,7 +17,7 @@ export function redactUser(u: User): SafeUser {
 const BCRYPT_ROUNDS = 10;
 
 export const createUserSchema = z.object({
-  email: z.string().email(),
+  email: z.string().transform(normalizeEmail).pipe(z.string().email()),
   name: z.string().min(1).max(100),
   password: z.string().min(8).max(200),
   role: roleSchema,
@@ -29,7 +30,7 @@ export const updateUserSchema = z.object({
   role: roleSchema.optional(),
   active: z.boolean().optional(),
   password: z.string().min(8).max(200).optional(),
-});
+}).refine((v) => Object.values(v).some((x) => x !== undefined), "변경할 항목이 없습니다");
 export type UpdateUserInput = z.infer<typeof updateUserSchema>;
 
 function parse<T>(schema: z.ZodType<T>, input: unknown): T {
@@ -56,7 +57,7 @@ export async function createUser(
 
   return withAudit(
     client,
-    { actorId: actor.id, entity: "User", action: "CREATE" },
+    { actorId: actor.id, entity: "User", action: "CREATE", ip: actor.ip ?? null },
     async (tx) => {
       const created = await tx.user.create({
         data: {
@@ -88,8 +89,10 @@ export async function updateUser(
   assertCan(actor, "users:manage");
   const patch = parse(updateUserSchema, input);
 
-  const before = await client.user.findUnique({ where: { id: userId } });
-  if (!before) throw new NotFoundError("사용자를 찾을 수 없습니다");
+  // 유일한 SYSADMIN이 스스로 잠겨 사용자 관리가 불가능해지는 상황 방지
+  if (userId === actor.id && (patch.role !== undefined || patch.active !== undefined)) {
+    throw new ForbiddenError("본인의 역할·활성 상태는 변경할 수 없습니다");
+  }
 
   const data: Record<string, unknown> = {};
   if (patch.name !== undefined) data.name = patch.name;
@@ -99,23 +102,26 @@ export async function updateUser(
     data.passwordHash = await bcrypt.hash(patch.password, BCRYPT_ROUNDS);
   }
 
-  // active 토글은 별도 감사 action으로 구분
-  const action =
-    patch.active !== undefined && patch.active !== before.active
-      ? patch.active
-        ? "ACTIVATE"
-        : "DEACTIVATE"
-      : "UPDATE";
-
   return withAudit(
     client,
-    { actorId: actor.id, entity: "User", action },
+    {
+      actorId: actor.id,
+      entity: "User",
+      action: "UPDATE",
+      ip: actor.ip ?? null,
+    },
     async (tx) => {
+      const before = await tx.user.findUnique({ where: { id: userId } });
+      if (!before) throw new NotFoundError("사용자를 찾을 수 없습니다");
       const updated = await tx.user.update({ where: { id: userId }, data });
       return {
         entityId: userId,
+        action: updateAction(before, updated),
         before: redactUser(before),
-        after: redactUser(updated),
+        // 해시는 남기지 않되, 비밀번호가 재설정된 사실은 기록한다
+        after: patch.password
+          ? { ...redactUser(updated), passwordChanged: true }
+          : redactUser(updated),
         result: redactUser(updated),
       };
     },

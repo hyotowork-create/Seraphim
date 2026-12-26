@@ -20,7 +20,10 @@ export default auth((req) => {
 
   const decision = evaluateRouteAccess(pathname, actor);
 
+  const isApi = pathname.startsWith("/api/");
+
   if (decision === "LOGIN_REQUIRED") {
+    if (isApi) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
     const url = new URL("/login", req.nextUrl.origin);
     url.searchParams.set("callbackUrl", pathname);
     return NextResponse.redirect(url);
@@ -38,5 +41,5 @@ export default auth((req) => {
 
 export const config = {
   // 정적 파일 / NextAuth API / login 은 통과
-  matcher: ["/((?!api/auth|login|_next/static|_next/image|favicon.ico).*)"],
+  matcher: ["/((?!api/auth/|login$|_next/static|_next/image|favicon.ico).*)"],
 };

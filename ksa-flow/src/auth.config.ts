@@ -7,6 +7,8 @@ import type { NextAuthConfig } from "next-auth";
  */
 export const authConfig: NextAuthConfig = {
   session: { strategy: "jwt" },
+  // 자체 호스팅(VPS·사내 PC)에서 필수. 없으면 `next start` 로그인이 UntrustedHost로 실패한다.
+  trustHost: true,
   pages: { signIn: "/login" },
   providers: [], // auth.ts에서 Credentials 주입
   callbacks: {

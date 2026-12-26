@@ -10,6 +10,8 @@ export interface Actor {
   id: string;
   role: Role;
   active: boolean;
+  /** 요청 IP — 감사로그 기록용 */
+  ip?: string | null;
 }
 
 /** 시스템이 정의하는 능력(capability) 목록 */
@@ -17,6 +19,7 @@ export type Capability =
   // 조회
   | "dashboard:view"
   | "audit:read"
+  | "records:read" // 예산·거래처·지급 등 업무자료 전체 조회 (작성 권한과 별개)
   // 관리 (SYSADMIN)
   | "users:manage"
   | "settings:manage"
@@ -40,6 +43,7 @@ const MATRIX: Record<Role, ReadonlySet<Capability>> = {
   STAFF: new Set<Capability>(["dashboard:view", "evidence:create", "request:create"]),
   ADMIN: new Set<Capability>([
     "dashboard:view",
+    "records:read",
     "budget:manage",
     "vendor:manage",
     "monthlyplan:manage",
@@ -47,8 +51,13 @@ const MATRIX: Record<Role, ReadonlySet<Capability>> = {
     "payment:create",
     "reconcile:manage",
   ]),
-  DIRECTOR: new Set<Capability>(["dashboard:view", "audit:read", "approve:step2"]),
-  AUDITOR: new Set<Capability>(["dashboard:view", "audit:read"]),
+  DIRECTOR: new Set<Capability>([
+    "dashboard:view",
+    "records:read",
+    "audit:read",
+    "approve:step2",
+  ]),
+  AUDITOR: new Set<Capability>(["dashboard:view", "records:read", "audit:read"]),
   SYSADMIN: new Set<Capability>(["users:manage", "settings:manage"]),
 };
 
@@ -97,22 +106,25 @@ export function assertBatchMakerNotCreator(makerId: string, requestCreatorIds: s
 }
 
 /**
- * 라우트 접근 제어(미들웨어용). 경로 prefix → 필요 능력.
- * 매칭되지 않는 경로는 로그인만 필요(캡처는 미들웨어에서).
+ * 화면 접근 제어(미들웨어용). 경로 prefix → 하나라도 있으면 열람 가능한 능력.
+ * 화면은 "조회" 기준으로 연다(감사·상임이사는 전체 조회). 쓰기는 각 handler가 별도 검사.
+ * 매칭되지 않는 경로는 로그인만 필요.
  */
-export const ROUTE_CAPABILITY: { prefix: string; capability: Capability }[] = [
-  { prefix: "/settings", capability: "settings:manage" },
-  { prefix: "/budgets", capability: "budget:manage" },
-  { prefix: "/vendors", capability: "vendor:manage" },
-  { prefix: "/audit", capability: "audit:read" },
-  { prefix: "/payments", capability: "payment:create" },
-  { prefix: "/reconcile", capability: "reconcile:manage" },
-  { prefix: "/evidences", capability: "evidence:create" },
+export const ROUTE_CAPABILITIES: { prefix: string; anyOf: Capability[] }[] = [
+  { prefix: "/settings", anyOf: ["settings:manage"] },
+  { prefix: "/budgets", anyOf: ["records:read"] },
+  { prefix: "/vendors", anyOf: ["records:read"] },
+  { prefix: "/audit", anyOf: ["audit:read"] },
+  { prefix: "/payments", anyOf: ["records:read"] },
+  { prefix: "/reconcile", anyOf: ["records:read"] },
+  { prefix: "/evidences", anyOf: ["evidence:create", "records:read"] },
 ];
 
-export function requiredCapabilityForPath(pathname: string): Capability | null {
-  const hit = ROUTE_CAPABILITY.find((r) => pathname.startsWith(r.prefix));
-  return hit ? hit.capability : null;
+export function capabilitiesForPath(pathname: string): Capability[] | null {
+  const hit = ROUTE_CAPABILITIES.find(
+    (r) => pathname === r.prefix || pathname.startsWith(`${r.prefix}/`),
+  );
+  return hit ? hit.anyOf : null;
 }
 
 export type AccessDecision = "ALLOW" | "LOGIN_REQUIRED" | "FORBIDDEN";
@@ -129,7 +141,7 @@ export function evaluateRouteAccess(
 ): AccessDecision {
   if (!actor) return "LOGIN_REQUIRED";
   if (!actor.active) return "FORBIDDEN";
-  const cap = requiredCapabilityForPath(pathname);
-  if (cap === null) return "ALLOW"; // 로그인만 필요한 일반 화면
-  return can(actor, cap) ? "ALLOW" : "FORBIDDEN";
+  const caps = capabilitiesForPath(pathname);
+  if (caps === null) return "ALLOW"; // 로그인만 필요한 일반 화면
+  return caps.some((cap) => can(actor, cap)) ? "ALLOW" : "FORBIDDEN";
 }

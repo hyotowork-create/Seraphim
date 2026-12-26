@@ -1,5 +1,4 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { prisma as defaultPrisma } from "./prisma";
 
 /**
  * 감사로그(SPEC §3 AuditLog, Gate G6).
@@ -20,18 +19,26 @@ export type AuditAction =
   | "PAYMENT_BATCH"
   | "RECONCILE";
 
+/** active가 실제로 바뀐 수정만 ACTIVATE/DEACTIVATE로 구분한다 */
+export function updateAction(before: { active: boolean }, after: { active: boolean }): AuditAction {
+  if (before.active === after.active) return "UPDATE";
+  return after.active ? "ACTIVATE" : "DEACTIVATE";
+}
+
 export type TxClient = Prisma.TransactionClient;
 
 export interface AuditContext {
   actorId: string;
   entity: string;
   action: AuditAction;
-  ip?: string | null;
+  ip: string | null;
 }
 
 export interface AuditPayload<T> {
   /** 감사 대상 엔터티의 식별자 */
   entityId: string;
+  /** 변경 결과를 봐야 정해지는 action (없으면 ctx.action) */
+  action?: AuditAction;
   /** 변경 전 스냅샷 (CREATE는 null) */
   before?: unknown;
   /** 변경 후 스냅샷 */
@@ -64,7 +71,7 @@ export async function recordAudit(
       action: ctx.action,
       before: serialize(before),
       after: serialize(after),
-      ip: ctx.ip ?? null,
+      ip: ctx.ip,
     },
   });
 }
@@ -73,7 +80,7 @@ export async function recordAudit(
  * 업무변경 + 감사기록을 하나의 원자적 트랜잭션으로 실행한다.
  *
  * @example
- * const user = await withAudit(prisma, { actorId, entity: "User", action: "CREATE" },
+ * const user = await withAudit(prisma, { actorId, entity: "User", action: "CREATE", ip },
  *   async (tx) => {
  *     const created = await tx.user.create({ data });
  *     return { entityId: created.id, after: redact(created), result: created };
@@ -87,13 +94,8 @@ export async function withAudit<T>(
   return client.$transaction(async (tx) => {
     const payload = await work(tx);
     // 감사기록 실패 시 이 create가 throw → 전체 트랜잭션 롤백 (G6)
-    await recordAudit(tx, ctx, payload.entityId, payload.before, payload.after);
+    const finalCtx = { ...ctx, action: payload.action ?? ctx.action };
+    await recordAudit(tx, finalCtx, payload.entityId, payload.before, payload.after);
     return payload.result;
   });
 }
-
-// 기본 export: 애플리케이션 코드가 사용하는 표준 진입점
-export const auditedTransaction = <T>(
-  ctx: AuditContext,
-  work: (tx: TxClient) => Promise<AuditPayload<T>>,
-) => withAudit(defaultPrisma, ctx, work);

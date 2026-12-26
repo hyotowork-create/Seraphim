@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import type { PrismaClient } from "@prisma/client";
 import { withAudit } from "@/lib/audit";
+import { withAppendOnlyAudit } from "@/lib/prisma";
 import { createTestDb, truncateAll, makeUser } from "./helpers/db";
 
 let prisma: PrismaClient;
@@ -20,7 +21,7 @@ describe("withAudit (G6: 업무변경 + 감사기록 = 원자적 트랜잭션)",
 
     const created = await withAudit(
       prisma,
-      { actorId: actor.id, entity: "BudgetCode", action: "CREATE" },
+      { actorId: actor.id, entity: "BudgetCode", action: "CREATE", ip: null },
       async (tx) => {
         const b = await tx.budgetCode.create({
           data: { code: "T-1", name: "테스트", fiscalYear: 2026, fundSource: "GENERAL", annualLimit: 1000 },
@@ -47,7 +48,7 @@ describe("withAudit (G6: 업무변경 + 감사기록 = 원자적 트랜잭션)",
     await expect(
       withAudit(
         prisma,
-        { actorId: actor.id, entity: "BudgetCode", action: "CREATE" },
+        { actorId: actor.id, entity: "BudgetCode", action: "CREATE", ip: null },
         async (tx) => {
           await tx.budgetCode.create({
             data: { code: "T-2", name: "실패", fiscalYear: 2026, fundSource: "GENERAL", annualLimit: 1 },
@@ -70,7 +71,7 @@ describe("withAudit (G6: 업무변경 + 감사기록 = 원자적 트랜잭션)",
     await expect(
       withAudit(
         prisma,
-        { actorId: actor.id, entity: "BudgetCode", action: "CREATE" },
+        { actorId: actor.id, entity: "BudgetCode", action: "CREATE", ip: null },
         async (tx) => {
           const b = await tx.budgetCode.create({
             data: { code: "T-3", name: "감사실패", fiscalYear: 2026, fundSource: "GENERAL", annualLimit: 1 },
@@ -85,5 +86,22 @@ describe("withAudit (G6: 업무변경 + 감사기록 = 원자적 트랜잭션)",
     ).rejects.toThrow("audit write failed");
 
     expect(await prisma.budgetCode.count()).toBe(0);
+  });
+});
+
+describe("AuditLog append-only", () => {
+  it("앱 클라이언트에서는 기록만 되고 수정·삭제는 거부된다 (트랜잭션 안 포함)", async () => {
+    const app = withAppendOnlyAudit(prisma);
+    await withAudit(app, { actorId: "a", entity: "X", action: "CREATE", ip: null }, async () => ({
+      entityId: "1",
+      result: null,
+    }));
+
+    await expect(app.auditLog.updateMany({ data: { action: "변조" } })).rejects.toThrow("append-only");
+    await expect(app.auditLog.deleteMany()).rejects.toThrow("append-only");
+    await expect(app.$transaction((tx) => tx.auditLog.deleteMany())).rejects.toThrow("append-only");
+
+    const logs = await prisma.auditLog.findMany();
+    expect(logs.map((l) => l.action)).toEqual(["CREATE"]);
   });
 });

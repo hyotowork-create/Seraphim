@@ -13,6 +13,7 @@ const TMP_DIR = path.join(ROOT, "tests", ".tmp");
  */
 export function createTestDb(): {
   prisma: PrismaClient;
+  url: string;
   cleanup: () => Promise<void>;
 } {
   mkdirSync(TMP_DIR, { recursive: true });
@@ -30,6 +31,7 @@ export function createTestDb(): {
 
   return {
     prisma,
+    url,
     cleanup: async () => {
       await prisma.$disconnect();
       rmSync(file, { force: true });

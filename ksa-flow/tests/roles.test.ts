@@ -5,7 +5,7 @@ import {
   assertNotSelfApproval,
   assertBatchMakerNotCreator,
   evaluateRouteAccess,
-  requiredCapabilityForPath,
+  capabilitiesForPath,
   type Actor,
 } from "@/lib/roles";
 import { ForbiddenError } from "@/lib/errors";
@@ -109,12 +109,21 @@ describe("라우트 접근 결정 evaluateRouteAccess", () => {
     expect(evaluateRouteAccess("/budgets", actor("ADMIN"))).toBe("ALLOW");
   });
 
+  it("감사·상임이사는 업무화면 조회 가능(§2 전체 조회)하되 관리 권한은 없다", () => {
+    for (const role of ["DIRECTOR", "AUDITOR"] as const) {
+      for (const path of ["/budgets", "/vendors", "/payments", "/reconcile", "/evidences"]) {
+        expect(evaluateRouteAccess(path, actor(role))).toBe("ALLOW");
+      }
+      expect(can(actor(role), "budget:manage")).toBe(false);
+    }
+  });
+
   it("SYSADMIN이 업무화면(/evidences) 접근 → FORBIDDEN", () => {
     expect(evaluateRouteAccess("/evidences", actor("SYSADMIN"))).toBe("FORBIDDEN");
   });
 
   it("일반 화면(/dashboard)은 로그인만 되면 ALLOW", () => {
-    expect(requiredCapabilityForPath("/dashboard")).toBeNull();
+    expect(capabilitiesForPath("/dashboard")).toBeNull();
     expect(evaluateRouteAccess("/dashboard", actor("STAFF"))).toBe("ALLOW");
   });
 });

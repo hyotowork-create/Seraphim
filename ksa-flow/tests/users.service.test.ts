@@ -103,4 +103,38 @@ describe("사용자 관리 서비스 (SYSADMIN 전용)", () => {
     expect(list.length).toBeGreaterThan(0);
     for (const u of list) expect((u as Record<string, unknown>).passwordHash).toBeUndefined();
   });
+
+  it("이메일은 대소문자를 구분하지 않는다", async () => {
+    const admin = toActor(await makeUser(prisma, "SYSADMIN"));
+    const base = { name: "a", password: "password123", role: "STAFF" };
+    const created = await createUser(prisma, admin, { ...base, email: " Kim@KSA.local " });
+    expect(created.email).toBe("kim@ksa.local");
+    await expect(
+      createUser(prisma, admin, { ...base, email: "kim@ksa.local" }),
+    ).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it("SYSADMIN은 본인의 역할·활성 상태를 바꿀 수 없다", async () => {
+    const admin = toActor(await makeUser(prisma, "SYSADMIN"));
+    await expect(updateUser(prisma, admin, admin.id, { role: "STAFF" })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(updateUser(prisma, admin, admin.id, { active: false })).rejects.toBeInstanceOf(ForbiddenError);
+  });
+
+  it("비밀번호 재설정은 사실만 기록되고 해시는 남지 않는다", async () => {
+    const admin = { ...toActor(await makeUser(prisma, "SYSADMIN")), ip: "10.0.0.7" };
+    const target = await makeUser(prisma, "STAFF");
+    await updateUser(prisma, admin, target.id, { password: "newpassword1" });
+
+    const log = await prisma.auditLog.findFirstOrThrow({ where: { entityId: target.id } });
+    expect(JSON.parse(log.after!).passwordChanged).toBe(true);
+    expect(log.after).not.toContain("passwordHash");
+    expect(log.ip).toBe("10.0.0.7");
+  });
+
+  it("변경 항목이 없는 수정은 422이고 감사로그를 남기지 않는다", async () => {
+    const admin = toActor(await makeUser(prisma, "SYSADMIN"));
+    const target = await makeUser(prisma, "STAFF");
+    await expect(updateUser(prisma, admin, target.id, {})).rejects.toBeInstanceOf(ValidationError);
+    expect(await prisma.auditLog.count()).toBe(0);
+  });
 });

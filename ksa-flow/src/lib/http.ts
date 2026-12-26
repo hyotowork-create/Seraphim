@@ -11,6 +11,13 @@ export function toErrorResponse(err: unknown): NextResponse {
       { status: err.status },
     );
   }
+  // 사전 중복검사를 통과한 동시 요청이 DB unique 제약에 걸린 경우
+  if ((err as { code?: string } | null)?.code === "P2002") {
+    return NextResponse.json(
+      { error: "CONFLICT", message: "이미 존재합니다" },
+      { status: 409 },
+    );
+  }
   console.error("[unhandled]", err);
   return NextResponse.json(
     { error: "INTERNAL", message: "서버 오류" },

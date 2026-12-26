@@ -97,4 +97,18 @@ describe("예산코드 CRUD (ADMIN 전용)", () => {
     const sys = toActor(await makeUser(prisma, "SYSADMIN"));
     await expect(listBudgetCodes(prisma, sys)).rejects.toBeInstanceOf(ForbiddenError);
   });
+
+  it("DB Int 범위를 넘는 한도는 500이 아니라 422", async () => {
+    const admin = toActor(await makeUser(prisma, "ADMIN"));
+    await expect(
+      createBudgetCode(prisma, admin, { ...sample, annualLimit: 3_000_000_000 }),
+    ).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("사용 중지는 DEACTIVATE 감사", async () => {
+    const admin = toActor(await makeUser(prisma, "ADMIN"));
+    const b = await createBudgetCode(prisma, admin, sample);
+    await updateBudgetCode(prisma, admin, b.id, { active: false });
+    expect(await prisma.auditLog.count({ where: { entityId: b.id, action: "DEACTIVATE" } })).toBe(1);
+  });
 });
